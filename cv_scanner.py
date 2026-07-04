@@ -35,7 +35,7 @@ def scan_pdf(file_path):
         # We'll use the upload method for PDF support
         myfile = genai.upload_file(file_path)
         
-        model = genai.GenerativeModel('models/gemini-1.5-flash')
+        model = genai.GenerativeModel('models/gemini-2.5-flash')
         
         prompt = """
         Analyze this CV/Resume and extract information strictly in JSON format.

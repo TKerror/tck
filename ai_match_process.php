@@ -127,26 +127,54 @@ while ($row = $res->fetch_assoc()) {
     // 4. Prepare AI Prompt for Python script
     $student_text = "Name: {$student['fullname']}, Major: {$student['major']}, GPA: {$student['gpa']}, Skills: {$student['skills']}, Interests: {$student['career_interest']}, Mode: {$student['work_mode']}";
 
-    // 5. Call Python AI Engine with Files
-    $cmd_args = " \"" . addslashes($student_text) . "\"";
-    if (!empty($cv_path) && file_exists($cv_path)) {
-        $cmd_args .= " --cv \"" . addslashes(realpath($cv_path)) . "\"";
-    }
-    if (!empty($port_path) && file_exists($port_path)) {
-        $cmd_args .= " --port \"" . addslashes(realpath($port_path)) . "\"";
-    }
+    require_once 'gemini_helper.php';
 
-    $command = "set PYTHONIOENCODING=utf-8 && python ai_match.py" . $cmd_args . " 2>&1";
-    $output = shell_exec($command);
+    // 5. Execute AI Match natively in PHP
+    try {
+        // Prepare company descriptions for embedding
+        $company_texts = [];
+        foreach ($companies as $c) {
+            $company_texts[] = ($c['ชื่อสถานประกอบการ'] ?? '') . ' ' . ($c['position'] ?? '') . ' ' . ($c['skills_required'] ?? '');
+        }
 
-    // Extract JSON from Python output
-    $start = strpos($output, '{');
-    $end = strrpos($output, '}');
-    if ($start !== false && $end !== false) {
-        $json_content = substr($output, $start, $end - $start + 1);
-        $ai_result = json_decode($json_content, true);
-    } else {
-        $ai_result = ['error' => 'Invalid AI response format: ' . $output];
+        // Get batch embeddings for companies
+        $job_vecs = gemini_get_embeddings_batch($company_texts);
+
+        // Get embedding for student profile
+        $student_vec = gemini_get_embedding($student_text);
+
+        // Calculate similarity scores
+        $scores = [];
+        foreach ($job_vecs as $idx => $job_vec) {
+            $scores[$idx] = cosine_similarity($student_vec, $job_vec);
+        }
+
+        // Sort similarity scores descending and get top 6 indices
+        arsort($scores);
+        $top_indices = array_slice(array_keys($scores), 0, 6, true);
+
+        // Build top candidates info for reasoning
+        $top_candidates = [];
+        foreach ($top_indices as $idx) {
+            if (!isset($companies[$idx])) continue;
+            $c = $companies[$idx];
+            $top_candidates[] = [
+                "id" => $c['id'],
+                "name" => $c['ชื่อสถานประกอบการ'],
+                "details" => "Position: " . ($c['position'] ?? '') . ", Skills: " . ($c['skills_required'] ?? '') . ", Interests: " . ($c['interest_required'] ?? '')
+            ];
+        }
+
+        // Get matching reasoning from Gemini Flash (attaching PDF CV and Port if they exist)
+        $ai_result = gemini_match_reasoning(
+            $student_text, 
+            $top_candidates, 
+            !empty($cv_path) && file_exists($cv_path) ? realpath($cv_path) : '', 
+            !empty($port_path) && file_exists($port_path) ? realpath($port_path) : ''
+        );
+        
+    } catch (Exception $e) {
+        $ai_result = ['error' => $e->getMessage()];
     }
 
     // 5. Handle Results and Save to DB
@@ -161,7 +189,7 @@ while ($row = $res->fetch_assoc()) {
                 'company_name' => $companies[$i]['ชื่อสถานประกอบการ'],
                 'match_score' => rand(75, 95),
                 'chance_score' => rand(70, 90),
-                'reasoning' => "วิเคราะห์จากทักษะและสายงานที่นักศึกษาสนใจ (จำลองผลเนื่องจากระบบ AI หลักอยู่ในโหมดประหยัดพลังงาน)"
+                'reasoning' => "วิเคราะห์จากทักษะและสายงานที่นักศึกษาสนใจ (จำลองผลเนื่องจากระบบ AI ขัดข้อง: " . $ai_result['error'] . ")"
             ];
         }
         $matches = $mock_matches;
@@ -183,7 +211,7 @@ while ($row = $res->fetch_assoc()) {
         $stmt->bind_param("sssiis", $student_id, $batch_id, $m['company_name'], $m['match_score'], $m['chance_score'], $m['reasoning']);
         $stmt->execute();
     }
-    $conn->query("UPDATE students SET matchcompany = 'AI Matched via Python' WHERE student_id = '$student_id'");
+    $conn->query("UPDATE students SET matchcompany = 'AI Matched via PHP' WHERE student_id = '$student_id'");
     $conn->close();
     ?>
     <script>

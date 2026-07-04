@@ -53,7 +53,7 @@ def get_embeddings(texts):
     return result['embeddings']
 
 def get_match_reasoning(student_profile, top_companies, cv_path=None, port_path=None):
-    model = genai.GenerativeModel('models/gemini-1.5-flash', generation_config={"response_mime_type": "application/json"})
+    model = genai.GenerativeModel('models/gemini-2.5-flash', generation_config={"response_mime_type": "application/json"})
     
     # Handle files
     content_parts = []
